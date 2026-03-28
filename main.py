@@ -14,7 +14,7 @@ from cctv.camera import CameraStream
 from cctv.config import CameraConfig, Config, load_config
 from cctv.logger_setup import setup_logging
 from cctv.motion import MotionDetector
-from cctv.recorder import Recorder
+from cctv.recorder import Recorder, RecorderError
 from cctv.storage import StorageManager
 from cctv.uploader import Uploader
 
@@ -99,15 +99,19 @@ def camera_loop(
         if motion and not recording:
             timestamp = time.strftime("%Y%m%d-%H%M%S")
             filename = f"{name}_{timestamp}.mp4"
-            recorder.start(filename, stream.width, stream.height, stream.fps)
-            recording = True
-            clip_start_time = now
+            try:
+                recorder.start(filename, stream.width, stream.height, stream.fps)
+            except RecorderError as exc:
+                logger.error("[%s] Failed to start recording: %s", name, exc)
+            else:
+                recording = True
+                clip_start_time = now
 
-            for buffered_frame in detector.get_pre_buffer():
-                recorder.write_frame(buffered_frame)
-            detector.clear_pre_buffer()
+                for buffered_frame in detector.get_pre_buffer():
+                    recorder.write_frame(buffered_frame)
+                detector.clear_pre_buffer()
 
-            logger.info("[%s] Motion detected - recording started", name)
+                logger.info("[%s] Motion detected - recording started", name)
 
         if recording:
             recorder.write_frame(frame)
@@ -129,9 +133,13 @@ def camera_loop(
                 if time_since_motion < config.post_motion_seconds:
                     timestamp = time.strftime("%Y%m%d-%H%M%S")
                     filename = f"{name}_{timestamp}.mp4"
-                    recorder.start(filename, stream.width, stream.height, stream.fps)
-                    recording = True
-                    clip_start_time = now
+                    try:
+                        recorder.start(filename, stream.width, stream.height, stream.fps)
+                    except RecorderError as exc:
+                        logger.error("[%s] Failed to continue split recording: %s", name, exc)
+                    else:
+                        recording = True
+                        clip_start_time = now
 
     if recording:
         filepath = recorder.stop()

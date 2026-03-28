@@ -9,6 +9,10 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+class RecorderError(Exception):
+    """Raised when a recording cannot be started."""
+
+
 class Recorder:
     def __init__(self, recordings_dir: Path) -> None:
         self.recordings_dir = recordings_dir
@@ -30,6 +34,13 @@ class Recorder:
         self._writer = cv2.VideoWriter(
             str(self._filepath), fourcc, fps, (width, height),
         )
+        if not self._writer.isOpened():
+            self._writer.release()
+            self._writer = None
+            self._filepath = None
+            raise RecorderError(
+                f"Failed to open video writer for {filename}",
+            )
         self._frame_count = 0
         logger.info("Recording started: %s", filename)
         return self._filepath
