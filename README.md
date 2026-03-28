@@ -1,42 +1,42 @@
-# Tapo CCTV — Motion-Activated Recording System
+# Tapo CCTV - Motion-Activated Recording System
 
 A Python-based CCTV system that monitors Tapo C500 camera streams via RTSP, records video clips only when motion is detected, and automatically uploads them to Google Drive.
 
 ## Features
 
-- **Motion detection** — OpenCV MOG2 background subtraction with configurable sensitivity
-- **Pre-buffer recording** — captures frames before the motion trigger so you never miss the start
-- **Multi-camera support** — run multiple cameras simultaneously, each in its own thread
-- **Google Drive upload** — automatic upload with retry and exponential backoff
-- **Storage management** — auto-deletes oldest recordings when disk usage exceeds the configured limit
-- **Graceful shutdown** — Ctrl+C finishes the current clip and drains the upload queue before exiting
-- **Cross-platform** — works on macOS and Linux (including WSL2)
+- **Motion detection** - OpenCV MOG2 background subtraction with configurable sensitivity
+- **Pre-buffer recording** - captures frames before the motion trigger so you never miss the start
+- **Multi-camera support** - run multiple cameras simultaneously, each in its own thread
+- **Google Drive upload** - automatic upload with retry and exponential backoff
+- **Storage management** - auto-deletes oldest recordings when disk usage exceeds the configured limit
+- **Graceful shutdown** - Ctrl+C finishes the current clip, queues it for upload, and waits for queued uploads before exiting
+- **Cross-platform** - works on macOS, Linux, and Windows
 
 ## Architecture
 
-```
+```text
 main.py (entry point)
-└── src/cctv/
-    ├── config.py         — .env loader and validation
-    ├── logger_setup.py   — console + rotating file logging
-    ├── camera.py         — RTSP stream with auto-reconnect
-    ├── motion.py         — MOG2 motion detector + pre-buffer
-    ├── recorder.py       — OpenCV VideoWriter wrapper
-    ├── uploader.py       — Google Drive upload thread
-    └── storage.py        — disk usage monitor and cleanup
+`-- src/cctv/
+    |-- config.py         - .env loader and validation
+    |-- logger_setup.py   - console + rotating file logging
+    |-- camera.py         - RTSP stream with auto-reconnect
+    |-- motion.py         - MOG2 motion detector + pre-buffer
+    |-- recorder.py       - OpenCV VideoWriter wrapper
+    |-- uploader.py       - Google Drive upload thread
+    `-- storage.py        - disk usage monitor and cleanup
 ```
 
 **Data flow (per camera):**
 
-```
-RTSP Stream → CameraStream.read_frame()
-  → MotionDetector.detect(frame)
-    → No motion: frame enters pre-buffer, loop continues
-    → Motion detected:
-        → Recorder starts, flushes pre-buffer
-        → Continues recording until motion stops + cooldown
-        → Clip saved → StorageManager cleanup → upload queue
-        → Uploader thread uploads to Google Drive
+```text
+RTSP Stream -> CameraStream.read_frame()
+  -> MotionDetector.detect(frame)
+    -> No motion: frame enters pre-buffer, loop continues
+    -> Motion detected:
+        -> Recorder starts, flushes pre-buffer
+        -> Continues recording until motion stops + cooldown
+        -> Clip saved -> StorageManager cleanup -> upload queue
+        -> Uploader thread uploads to Google Drive
 ```
 
 ## Prerequisites
@@ -49,9 +49,9 @@ RTSP Stream → CameraStream.read_frame()
 
 ### 1. Camera
 
-1. Open the Tapo App → Camera Settings → Advanced Settings → Camera Account
+1. Open the Tapo App -> Camera Settings -> Advanced Settings -> Camera Account
 2. Create a local username and password
-3. Note the camera's IP address (set it as static in your router)
+3. Note the camera's IP address and ideally reserve it in your router
 
 ### 2. Google Drive
 
@@ -59,18 +59,18 @@ RTSP Stream → CameraStream.read_frame()
 2. Create a project and enable the **Google Drive API**
 3. Create a **Service Account** and download the JSON key file
 4. Rename the key to `credentials.json` and place it in the project root
-5. In Google Drive, create a folder (e.g., "Tapo Recordings") and **share it** with the service account email as Editor
-6. Copy the folder ID from the URL (the string after `/folders/`)
+5. In Google Drive, create a folder such as "Tapo Recordings" and share it with the service account email as Editor
+6. Copy the folder ID from the URL, which is the string after `/folders/`
 
 ### 3. Install and Configure
 
 ```bash
 git clone <your-repo-url>
 cd cctv
-cp .env.example .env
-# Edit .env with your credentials and camera details
 pip install -r requirements.txt
 ```
+
+Copy `.env.example` to `.env`, then edit `.env` with your credentials and camera details.
 
 ### 4. Run
 
@@ -87,8 +87,8 @@ All settings are in `.env`. Copy `.env.example` to get started.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `GOOGLE_CREDENTIALS_FILE` | `credentials.json` | Path to service account key |
-| `GOOGLE_DRIVE_FOLDER_ID` | — | Google Drive folder ID (required) |
-| `CAMERAS` | — | Camera list: `name,ip,user,pass` separated by `;` |
+| `GOOGLE_DRIVE_FOLDER_ID` | - | Google Drive folder ID (required) |
+| `CAMERAS` | - | Camera list: `name,ip,user,pass` separated by `;` |
 | `RTSP_PORT` | `554` | RTSP port |
 | `RTSP_PATH` | `stream1` | RTSP stream path (`stream1` = HD, `stream2` = SD) |
 | `RTSP_RECONNECT_DELAY` | `2` | Initial reconnect delay (seconds) |
@@ -109,6 +109,8 @@ All settings are in `.env`. Copy `.env.example` to get started.
 | `UPLOAD_RETRY_BASE_DELAY` | `2` | Base delay for upload retry backoff (seconds) |
 | `LOG_LEVEL` | `INFO` | Logging level (DEBUG, INFO, WARNING, ERROR) |
 | `LOG_DIR` | `logs` | Log file directory |
+| `LOG_MAX_BYTES` | `10485760` | Maximum log file size before rotation |
+| `LOG_BACKUP_COUNT` | `5` | Number of rotated log files to keep |
 
 ## Multi-Camera Example
 
