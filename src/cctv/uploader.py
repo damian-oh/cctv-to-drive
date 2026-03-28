@@ -1,16 +1,16 @@
-"""Uploader — Google Drive upload thread with retry and exponential backoff."""
+"""Uploader - Google Drive upload thread with retry and exponential backoff."""
 
 import logging
-import os
 import queue
-import threading
 import time
 from pathlib import Path
 
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
 from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaFileUpload
+
+from cctv.storage import StorageManager
 
 logger = logging.getLogger(__name__)
 
@@ -18,10 +18,10 @@ logger = logging.getLogger(__name__)
 class Uploader:
     def __init__(
         self,
-        upload_queue: queue.Queue,
+        upload_queue: queue.Queue[Path | None],
         credentials_file: str,
         drive_folder_id: str,
-        shutdown_event: threading.Event,
+        storage_manager: StorageManager,
         retry_attempts: int = 5,
         retry_base_delay: float = 2.0,
         delete_after_upload: bool = True,
@@ -29,7 +29,7 @@ class Uploader:
         self.upload_queue = upload_queue
         self.credentials_file = credentials_file
         self.drive_folder_id = drive_folder_id
-        self.shutdown_event = shutdown_event
+        self.storage_manager = storage_manager
         self.retry_attempts = retry_attempts
         self.retry_base_delay = retry_base_delay
         self.delete_after_upload = delete_after_upload
@@ -46,10 +46,7 @@ class Uploader:
         logger.info("Google Drive authenticated successfully")
 
     def _upload_file(self, filepath: Path) -> bool:
-        """Upload a single file to Google Drive with retry.
-
-        Returns True on success, False on permanent failure.
-        """
+        """Upload a single file to Google Drive with retry."""
         if self._service is None:
             self._authenticate()
 
@@ -72,21 +69,20 @@ class Uploader:
 
             except HttpError as e:
                 if 400 <= e.resp.status < 500:
-                    # Client error — don't retry
                     logger.error(
-                        "Upload failed (HTTP %d) for %s: %s — skipping",
+                        "Upload failed (HTTP %d) for %s: %s - skipping",
                         e.resp.status, filepath.name, e,
                     )
                     return False
 
                 logger.warning(
-                    "Upload attempt %d/%d failed for %s: %s — retrying in %.1fs",
+                    "Upload attempt %d/%d failed for %s: %s - retrying in %.1fs",
                     attempt, self.retry_attempts, filepath.name, e, delay,
                 )
 
             except Exception as e:
                 logger.warning(
-                    "Upload attempt %d/%d failed for %s: %s — retrying in %.1fs",
+                    "Upload attempt %d/%d failed for %s: %s - retrying in %.1fs",
                     attempt, self.retry_attempts, filepath.name, e, delay,
                 )
 
@@ -101,7 +97,7 @@ class Uploader:
         return False
 
     def run(self) -> None:
-        """Main loop — consume from upload queue until shutdown."""
+        """Consume queued uploads until a sentinel is received."""
         logger.info("Uploader thread started")
 
         try:
@@ -110,44 +106,28 @@ class Uploader:
             logger.error("Google Drive authentication failed: %s", e)
             logger.error("Uploader will retry auth on first upload")
 
-        while not self.shutdown_event.is_set():
+        while True:
+            filepath = self.upload_queue.get()
+
             try:
-                filepath = self.upload_queue.get(timeout=1.0)
-            except queue.Empty:
-                continue
+                if filepath is None:
+                    break
 
-            filepath = Path(filepath)
-            if not filepath.exists():
-                logger.warning("File not found, skipping upload: %s", filepath)
-                self.upload_queue.task_done()
-                continue
+                if not filepath.exists():
+                    logger.warning("File not found, skipping upload: %s", filepath)
+                    continue
 
-            success = self._upload_file(filepath)
+                success = self._upload_file(filepath)
 
-            if success and self.delete_after_upload:
-                try:
-                    filepath.unlink()
-                    logger.info("Deleted local file after upload: %s", filepath.name)
-                except OSError as e:
-                    logger.warning("Failed to delete %s: %s", filepath.name, e)
-
-            self.upload_queue.task_done()
-
-        # Drain remaining items on shutdown
-        while not self.upload_queue.empty():
-            try:
-                filepath = self.upload_queue.get_nowait()
-            except queue.Empty:
-                break
-
-            filepath = Path(filepath)
-            if filepath.exists():
-                self._upload_file(filepath)
-                if self.delete_after_upload:
+                if success and self.delete_after_upload:
                     try:
                         filepath.unlink()
-                    except OSError:
-                        pass
-            self.upload_queue.task_done()
+                        logger.info("Deleted local file after upload: %s", filepath.name)
+                    except OSError as e:
+                        logger.warning("Failed to delete %s: %s", filepath.name, e)
+            finally:
+                if filepath is not None:
+                    self.storage_manager.mark_complete(filepath)
+                self.upload_queue.task_done()
 
         logger.info("Uploader thread stopped")

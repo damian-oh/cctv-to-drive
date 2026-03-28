@@ -1,7 +1,6 @@
 """Storage manager — tracks recordings directory and evicts oldest files when over limit."""
 
 import logging
-import os
 import threading
 from pathlib import Path
 
@@ -13,7 +12,20 @@ class StorageManager:
         self.recordings_dir = recordings_dir
         self.max_storage_bytes = max_storage_mb * 1024 * 1024
         self._lock = threading.Lock()
+        self._pending_uploads: set[Path] = set()
         self.recordings_dir.mkdir(parents=True, exist_ok=True)
+
+    def mark_pending(self, filepath: Path) -> None:
+        """Protect a file from cleanup while it is queued or uploading."""
+        normalized = filepath.resolve(strict=False)
+        with self._lock:
+            self._pending_uploads.add(normalized)
+
+    def mark_complete(self, filepath: Path) -> None:
+        """Remove cleanup protection after upload processing completes."""
+        normalized = filepath.resolve(strict=False)
+        with self._lock:
+            self._pending_uploads.discard(normalized)
 
     def check_and_cleanup(self) -> None:
         """Delete oldest files until total size is under the limit."""
@@ -25,9 +37,15 @@ class StorageManager:
             files = [f for f in files if f.is_file()]
 
             total = sum(f.stat().st_size for f in files)
+            protected_only = True
 
-            while total > self.max_storage_bytes and files:
-                oldest = files.pop(0)
+            for oldest in files:
+                if total <= self.max_storage_bytes:
+                    break
+                if oldest.resolve(strict=False) in self._pending_uploads:
+                    continue
+
+                protected_only = False
                 size = oldest.stat().st_size
                 try:
                     oldest.unlink()
@@ -39,6 +57,12 @@ class StorageManager:
                     )
                 except OSError as e:
                     logger.warning("Failed to delete %s: %s", oldest.name, e)
+
+            if total > self.max_storage_bytes and protected_only and files:
+                logger.warning(
+                    "Storage usage remains above limit because all remaining "
+                    "files are pending upload",
+                )
 
     def get_usage_mb(self) -> float:
         """Return current storage usage in MB."""
