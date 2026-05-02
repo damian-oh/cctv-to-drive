@@ -11,7 +11,7 @@ from cctv.storage import StorageManager
 
 
 class StorageManagerTests(unittest.TestCase):
-    def test_cleanup_keeps_pending_uploads(self) -> None:
+    def test_cleanup_keeps_protected_files(self) -> None:
         with workspace_tempdir() as recordings_dir:
             old_clip = recordings_dir / "old.mp4"
             pending_clip = recordings_dir / "pending.mp4"

@@ -54,18 +54,21 @@ def camera_loop(
 
     recording = False
     clip_start_time = 0.0
+    clip_sequence = 0
 
     def start_recording(now: float) -> bool:
-        nonlocal recording, clip_start_time
+        nonlocal recording, clip_start_time, clip_sequence
 
+        clip_sequence += 1
         timestamp = time.strftime("%Y%m%d-%H%M%S")
-        filename = f"{name}_{timestamp}.mp4"
+        filename = f"{name}_{timestamp}_{clip_sequence:06d}.mp4"
         try:
-            recorder.start(filename, stream.width, stream.height, stream.fps)
+            filepath = recorder.start(filename, stream.width, stream.height, stream.fps)
         except RecorderError as exc:
             logger.error("[%s] Failed to start recording: %s", name, exc)
             return False
 
+        storage_manager.mark_pending(filepath)
         recording = True
         clip_start_time = now
         logger.info("[%s] Continuous recording started", name)

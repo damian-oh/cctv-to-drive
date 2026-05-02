@@ -39,4 +39,4 @@ class UploaderTests(unittest.TestCase):
             uploader.run()
 
             self.assertEqual(processed, [clip])
-            self.assertNotIn(clip.resolve(strict=False), storage_manager._pending_uploads)
+            self.assertNotIn(clip.resolve(strict=False), storage_manager._protected_files)

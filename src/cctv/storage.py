@@ -1,4 +1,4 @@
-"""Storage manager — tracks recordings directory and evicts oldest files when over limit."""
+"""Storage manager — tracks recordings directory and evicts unprotected files."""
 
 import logging
 import threading
@@ -12,20 +12,20 @@ class StorageManager:
         self.recordings_dir = recordings_dir
         self.max_storage_bytes = max_storage_mb * 1024 * 1024
         self._lock = threading.Lock()
-        self._pending_uploads: set[Path] = set()
+        self._protected_files: set[Path] = set()
         self.recordings_dir.mkdir(parents=True, exist_ok=True)
 
     def mark_pending(self, filepath: Path) -> None:
-        """Protect a file from cleanup while it is queued or uploading."""
+        """Protect a file from cleanup while active, queued, or uploading."""
         normalized = filepath.resolve(strict=False)
         with self._lock:
-            self._pending_uploads.add(normalized)
+            self._protected_files.add(normalized)
 
     def mark_complete(self, filepath: Path) -> None:
         """Remove cleanup protection after upload processing completes."""
         normalized = filepath.resolve(strict=False)
         with self._lock:
-            self._pending_uploads.discard(normalized)
+            self._protected_files.discard(normalized)
 
     def check_and_cleanup(self) -> None:
         """Delete oldest files until total size is under the limit."""
@@ -42,7 +42,7 @@ class StorageManager:
             for oldest in files:
                 if total <= self.max_storage_bytes:
                     break
-                if oldest.resolve(strict=False) in self._pending_uploads:
+                if oldest.resolve(strict=False) in self._protected_files:
                     continue
 
                 protected_only = False
@@ -61,7 +61,7 @@ class StorageManager:
             if total > self.max_storage_bytes and protected_only and files:
                 logger.warning(
                     "Storage usage remains above limit because all remaining "
-                    "files are pending upload",
+                    "files are protected",
                 )
 
     def get_usage_mb(self) -> float:
