@@ -1,1 +1,1 @@
-"""CCTV motion-detection recording system for Tapo cameras."""
+"""CCTV continuous recording system for Tapo cameras."""

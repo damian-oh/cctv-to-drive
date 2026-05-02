@@ -1,11 +1,11 @@
-# Tapo CCTV - Motion-Activated Recording System
+# Tapo CCTV - Continuous Recording System
 
-A Python-based CCTV system that monitors Tapo C500 camera streams via RTSP, records video clips only when motion is detected, and automatically uploads them to Google Drive.
+A Python-based CCTV system that monitors Tapo C500 camera streams via RTSP, records continuous segmented video clips, and automatically uploads them to Google Drive.
 
 ## Features
 
-- **Motion detection** - OpenCV MOG2 background subtraction with configurable sensitivity
-- **Pre-buffer recording** - captures frames before the motion trigger so you never miss the start
+- **Continuous recording** - records every camera stream to segmented MP4 clips
+- **Timed clip splitting** - uses `MAX_CLIP_SECONDS` to keep uploaded files bounded
 - **Multi-camera support** - run multiple cameras simultaneously, each in its own thread
 - **Google Drive upload** - automatic upload with retry and exponential backoff
 - **Storage management** - auto-deletes oldest recordings when disk usage exceeds the configured limit
@@ -20,7 +20,7 @@ main.py (entry point)
     |-- config.py         - .env loader and validation
     |-- logger_setup.py   - console + rotating file logging
     |-- camera.py         - RTSP stream with auto-reconnect
-    |-- motion.py         - MOG2 motion detector + pre-buffer
+    |-- motion.py         - legacy MOG2 motion detector
     |-- recorder.py       - OpenCV VideoWriter wrapper
     |-- uploader.py       - Google Drive upload thread
     `-- storage.py        - disk usage monitor and cleanup
@@ -30,13 +30,10 @@ main.py (entry point)
 
 ```text
 RTSP Stream -> CameraStream.read_frame()
-  -> MotionDetector.detect(frame)
-    -> No motion: frame enters pre-buffer, loop continues
-    -> Motion detected:
-        -> Recorder starts, flushes pre-buffer
-        -> Continues recording until motion stops + cooldown
-        -> Clip saved -> StorageManager cleanup -> upload queue
-        -> Uploader thread uploads to Google Drive
+  -> Recorder writes every frame
+    -> MAX_CLIP_SECONDS reached, reconnect, or shutdown
+    -> Clip saved -> StorageManager cleanup -> upload queue
+    -> Uploader thread uploads to Google Drive
 ```
 
 ## Prerequisites
@@ -93,14 +90,14 @@ All settings are in `.env`. Copy `.env.example` to get started.
 | `RTSP_PATH` | `stream1` | RTSP stream path (`stream1` = HD, `stream2` = SD) |
 | `RTSP_RECONNECT_DELAY` | `2` | Initial reconnect delay (seconds) |
 | `RTSP_RECONNECT_MAX_DELAY` | `60` | Max reconnect delay cap (seconds) |
-| `MOG2_HISTORY` | `500` | Background model history length |
-| `MOG2_VAR_THRESHOLD` | `16` | Background subtractor sensitivity |
-| `MOG2_DETECT_SHADOWS` | `true` | Filter shadows to reduce false positives |
-| `MIN_CONTOUR_AREA` | `5000` | Minimum pixel area to trigger recording |
-| `MOG2_LEARNING_RATE` | `-1` | Learning rate (-1 = automatic) |
-| `PRE_BUFFER_SECONDS` | `3` | Seconds of video kept before motion trigger |
-| `POST_MOTION_SECONDS` | `10` | Seconds to keep recording after last motion |
-| `MAX_CLIP_SECONDS` | `300` | Maximum clip length before forced split |
+| `MOG2_HISTORY` | `500` | Legacy motion setting, currently unused |
+| `MOG2_VAR_THRESHOLD` | `16` | Legacy motion setting, currently unused |
+| `MOG2_DETECT_SHADOWS` | `true` | Legacy motion setting, currently unused |
+| `MIN_CONTOUR_AREA` | `5000` | Legacy motion setting, currently unused |
+| `MOG2_LEARNING_RATE` | `-1` | Legacy motion setting, currently unused |
+| `PRE_BUFFER_SECONDS` | `3` | Legacy motion setting, currently unused |
+| `POST_MOTION_SECONDS` | `10` | Legacy motion setting, currently unused |
+| `MAX_CLIP_SECONDS` | `300` | Continuous recording segment length before forced split |
 | `VIDEO_FPS_FALLBACK` | `15` | FPS fallback if camera reports 0 |
 | `RECORDINGS_DIR` | `recordings` | Local recording directory |
 | `MAX_STORAGE_MB` | `5000` | Max local storage before oldest files are deleted |
@@ -118,4 +115,4 @@ All settings are in `.env`. Copy `.env.example` to get started.
 CAMERAS=front_door,192.168.1.50,admin,pass123;backyard,192.168.1.51,admin,pass456
 ```
 
-Each camera runs in its own thread with independent motion detection. All cameras share a single upload thread to avoid Google API rate limits.
+Each camera runs in its own thread with independent continuous recording. All cameras share a single upload thread to avoid Google API rate limits.

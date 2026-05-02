@@ -85,11 +85,182 @@ class MainFlowTests(unittest.TestCase):
 
             self.assertEqual(processed, [recordings_dir / "final.mp4"])
 
+    def test_camera_loop_records_every_frame_continuously(self) -> None:
+        with workspace_tempdir() as recordings_dir:
+            upload_queue: queue.Queue[Path | None] = queue.Queue()
+            storage_manager = StorageManager(recordings_dir, max_storage_mb=50)
+            shutdown_event = threading.Event()
+            frames = ["frame-1", "frame-2", "frame-3"]
+            written_frames = []
+            start_args = []
+            stop_paths = []
+
+            class FakeStream:
+                def __init__(self, *args, **kwargs) -> None:
+                    self.width = 1280
+                    self.height = 720
+                    self.fps = 15
+                    self._calls = 0
+
+                def connect_with_retry(self, shutdown_event) -> bool:
+                    return True
+
+                def read_frame(self):
+                    frame = frames[self._calls]
+                    self._calls += 1
+                    if self._calls == len(frames):
+                        shutdown_event.set()
+                    return frame
+
+                def needs_reconnect(self) -> bool:
+                    return False
+
+                def release(self) -> None:
+                    return None
+
+            class FakeRecorder:
+                def __init__(self, recordings_dir: Path) -> None:
+                    self.recordings_dir = recordings_dir
+                    self._filepath = None
+
+                def start(self, filename: str, width: int, height: int, fps: int):
+                    start_args.append((filename, width, height, fps))
+                    self._filepath = self.recordings_dir / filename
+                    self._filepath.write_bytes(b"clip")
+                    return self._filepath
+
+                def write_frame(self, frame) -> None:
+                    written_frames.append(frame)
+
+                def stop(self):
+                    filepath = self._filepath
+                    self._filepath = None
+                    stop_paths.append(filepath)
+                    return filepath
+
+            config = types.SimpleNamespace(
+                video_fps_fallback=15,
+                reconnect_delay=0.01,
+                reconnect_max_delay=0.02,
+                recordings_dir=recordings_dir,
+                max_clip_seconds=10,
+            )
+            cam_config = types.SimpleNamespace(name="front_door", rtsp_url="rtsp://camera")
+
+            with patch.object(main, "CameraStream", FakeStream), patch.object(
+                main, "Recorder", FakeRecorder,
+            ):
+                main.camera_loop(
+                    cam_config,
+                    config,
+                    upload_queue,
+                    storage_manager,
+                    shutdown_event,
+                )
+
+            self.assertEqual(written_frames, frames)
+            self.assertEqual(len(start_args), 1)
+            self.assertEqual(upload_queue.get_nowait(), stop_paths[0])
+            self.assertTrue(upload_queue.empty())
+
+    def test_camera_loop_splits_continuous_recordings_at_max_clip_seconds(self) -> None:
+        with workspace_tempdir() as recordings_dir:
+            upload_queue: queue.Queue[Path | None] = queue.Queue()
+            storage_manager = StorageManager(recordings_dir, max_storage_mb=50)
+            shutdown_event = threading.Event()
+            frames = ["frame-1", "frame-2", "frame-3"]
+            frames_by_file = {}
+            stop_paths = []
+
+            class FakeStream:
+                def __init__(self, *args, **kwargs) -> None:
+                    self.width = 1280
+                    self.height = 720
+                    self.fps = 15
+                    self._calls = 0
+
+                def connect_with_retry(self, shutdown_event) -> bool:
+                    return True
+
+                def read_frame(self):
+                    frame = frames[self._calls]
+                    self._calls += 1
+                    if self._calls == len(frames):
+                        shutdown_event.set()
+                    return frame
+
+                def needs_reconnect(self) -> bool:
+                    return False
+
+                def release(self) -> None:
+                    return None
+
+            class FakeRecorder:
+                def __init__(self, recordings_dir: Path) -> None:
+                    self.recordings_dir = recordings_dir
+                    self._filepath = None
+
+                def start(self, filename: str, width: int, height: int, fps: int):
+                    self._filepath = self.recordings_dir / filename
+                    self._filepath.write_bytes(b"clip")
+                    frames_by_file[filename] = []
+                    return self._filepath
+
+                def write_frame(self, frame) -> None:
+                    frames_by_file[self._filepath.name].append(frame)
+
+                def stop(self):
+                    filepath = self._filepath
+                    self._filepath = None
+                    stop_paths.append(filepath)
+                    return filepath
+
+            config = types.SimpleNamespace(
+                video_fps_fallback=15,
+                reconnect_delay=0.01,
+                reconnect_max_delay=0.02,
+                recordings_dir=recordings_dir,
+                max_clip_seconds=10,
+            )
+            cam_config = types.SimpleNamespace(name="front_door", rtsp_url="rtsp://camera")
+
+            with patch.object(main, "CameraStream", FakeStream), patch.object(
+                main, "Recorder", FakeRecorder,
+            ), patch.object(
+                main.time, "time", side_effect=[0.0, 11.0, 12.0],
+            ), patch.object(
+                main.time,
+                "strftime",
+                side_effect=["20240101-000000", "20240101-000012"],
+            ):
+                main.camera_loop(
+                    cam_config,
+                    config,
+                    upload_queue,
+                    storage_manager,
+                    shutdown_event,
+                )
+
+            queued_paths = []
+            while not upload_queue.empty():
+                queued_paths.append(upload_queue.get_nowait())
+
+            self.assertEqual(queued_paths, stop_paths)
+            self.assertEqual(
+                frames_by_file["front_door_20240101-000000.mp4"],
+                ["frame-1", "frame-2"],
+            )
+            self.assertEqual(
+                frames_by_file["front_door_20240101-000012.mp4"],
+                ["frame-3"],
+            )
+
     def test_camera_loop_handles_recorder_error_without_crashing(self) -> None:
         with workspace_tempdir() as recordings_dir:
             upload_queue: queue.Queue[Path | None] = queue.Queue()
             storage_manager = StorageManager(recordings_dir, max_storage_mb=50)
             shutdown_event = threading.Event()
+            start_attempts = []
 
             class FakeStream:
                 def __init__(self, *args, **kwargs) -> None:
@@ -113,25 +284,12 @@ class MainFlowTests(unittest.TestCase):
                 def release(self) -> None:
                     return None
 
-            class FakeMotionDetector:
-                def __init__(self, *args, **kwargs) -> None:
-                    self._calls = 0
-
-                def detect(self, frame) -> bool:
-                    self._calls += 1
-                    return self._calls == 1
-
-                def get_pre_buffer(self):
-                    return []
-
-                def clear_pre_buffer(self) -> None:
-                    return None
-
             class FailingRecorder:
                 def __init__(self, recordings_dir: Path) -> None:
                     return None
 
                 def start(self, filename: str, width: int, height: int, fps: int):
+                    start_attempts.append(filename)
                     raise RecorderError("writer failed")
 
                 def write_frame(self, frame) -> None:
@@ -144,21 +302,14 @@ class MainFlowTests(unittest.TestCase):
                 video_fps_fallback=15,
                 reconnect_delay=0.01,
                 reconnect_max_delay=0.02,
-                mog2_history=10,
-                mog2_var_threshold=16,
-                mog2_detect_shadows=True,
-                min_contour_area=100,
-                mog2_learning_rate=-1.0,
-                pre_buffer_seconds=1,
                 recordings_dir=recordings_dir,
-                post_motion_seconds=1,
                 max_clip_seconds=10,
             )
             cam_config = types.SimpleNamespace(name="front_door", rtsp_url="rtsp://camera")
 
             with patch.object(main, "CameraStream", FakeStream), patch.object(
-                main, "MotionDetector", FakeMotionDetector,
-            ), patch.object(main, "Recorder", FailingRecorder):
+                main, "Recorder", FailingRecorder,
+            ):
                 main.camera_loop(
                     cam_config,
                     config,
@@ -167,4 +318,5 @@ class MainFlowTests(unittest.TestCase):
                     shutdown_event,
                 )
 
+            self.assertEqual(len(start_attempts), 2)
             self.assertTrue(upload_queue.empty())

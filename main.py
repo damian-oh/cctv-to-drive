@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 from cctv.camera import CameraStream
 from cctv.config import CameraConfig, Config, load_config
 from cctv.logger_setup import setup_logging
-from cctv.motion import MotionDetector
 from cctv.recorder import Recorder, RecorderError
 from cctv.storage import StorageManager
 from cctv.uploader import Uploader
@@ -28,7 +27,7 @@ def camera_loop(
     storage_manager: StorageManager,
     shutdown_event: threading.Event,
 ) -> None:
-    """Per-camera thread: connect, detect motion, record, and queue uploads."""
+    """Per-camera thread: connect, record continuously, and queue uploads."""
     name = cam_config.name
     logger.info("[%s] Camera thread started", name)
 
@@ -51,21 +50,26 @@ def camera_loop(
         logger.error("[%s] Could not connect - thread exiting", name)
         return
 
-    detector = MotionDetector(
-        history=config.mog2_history,
-        var_threshold=config.mog2_var_threshold,
-        detect_shadows=config.mog2_detect_shadows,
-        min_contour_area=config.min_contour_area,
-        learning_rate=config.mog2_learning_rate,
-        pre_buffer_seconds=config.pre_buffer_seconds,
-        fps=stream.fps,
-    )
-
     recorder = Recorder(recordings_dir=config.recordings_dir)
 
     recording = False
-    last_motion_time = 0.0
     clip_start_time = 0.0
+
+    def start_recording(now: float) -> bool:
+        nonlocal recording, clip_start_time
+
+        timestamp = time.strftime("%Y%m%d-%H%M%S")
+        filename = f"{name}_{timestamp}.mp4"
+        try:
+            recorder.start(filename, stream.width, stream.height, stream.fps)
+        except RecorderError as exc:
+            logger.error("[%s] Failed to start recording: %s", name, exc)
+            return False
+
+        recording = True
+        clip_start_time = now
+        logger.info("[%s] Continuous recording started", name)
+        return True
 
     while not shutdown_event.is_set():
         frame = stream.read_frame()
@@ -79,67 +83,23 @@ def camera_loop(
                     finalize_clip(filepath)
                 if not stream.connect_with_retry(shutdown_event):
                     break
-                detector = MotionDetector(
-                    history=config.mog2_history,
-                    var_threshold=config.mog2_var_threshold,
-                    detect_shadows=config.mog2_detect_shadows,
-                    min_contour_area=config.min_contour_area,
-                    learning_rate=config.mog2_learning_rate,
-                    pre_buffer_seconds=config.pre_buffer_seconds,
-                    fps=stream.fps,
-                )
             continue
 
-        motion = detector.detect(frame)
         now = time.time()
 
-        if motion:
-            last_motion_time = now
-
-        if motion and not recording:
-            timestamp = time.strftime("%Y%m%d-%H%M%S")
-            filename = f"{name}_{timestamp}.mp4"
-            try:
-                recorder.start(filename, stream.width, stream.height, stream.fps)
-            except RecorderError as exc:
-                logger.error("[%s] Failed to start recording: %s", name, exc)
-            else:
-                recording = True
-                clip_start_time = now
-
-                for buffered_frame in detector.get_pre_buffer():
-                    recorder.write_frame(buffered_frame)
-                detector.clear_pre_buffer()
-
-                logger.info("[%s] Motion detected - recording started", name)
+        if not recording and not start_recording(now):
+            continue
 
         if recording:
             recorder.write_frame(frame)
 
-            time_since_motion = now - last_motion_time
             clip_duration = now - clip_start_time
 
-            if time_since_motion >= config.post_motion_seconds:
-                filepath = recorder.stop()
-                recording = False
-                logger.info("[%s] Motion ended - clip saved", name)
-                finalize_clip(filepath)
-
-            elif clip_duration >= config.max_clip_seconds:
+            if clip_duration >= config.max_clip_seconds:
                 filepath = recorder.stop()
                 recording = False
                 logger.info("[%s] Max clip length reached - splitting", name)
                 finalize_clip(filepath)
-                if time_since_motion < config.post_motion_seconds:
-                    timestamp = time.strftime("%Y%m%d-%H%M%S")
-                    filename = f"{name}_{timestamp}.mp4"
-                    try:
-                        recorder.start(filename, stream.width, stream.height, stream.fps)
-                    except RecorderError as exc:
-                        logger.error("[%s] Failed to continue split recording: %s", name, exc)
-                    else:
-                        recording = True
-                        clip_start_time = now
 
     if recording:
         filepath = recorder.stop()
