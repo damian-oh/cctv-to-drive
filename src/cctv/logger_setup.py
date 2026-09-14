@@ -20,12 +20,12 @@ def setup_logging(
     root = logging.getLogger()
     root.setLevel(getattr(logging, log_level, logging.INFO))
 
-    # Console handler
+    # Send the same formatted records to the terminal for live monitoring.
     console = logging.StreamHandler()
     console.setFormatter(formatter)
     root.addHandler(console)
 
-    # Rotating file handler
+    # Keep bounded on-disk logs by rotating after the configured size.
     file_handler = RotatingFileHandler(
         log_dir / "cctv.log",
         maxBytes=log_max_bytes,

@@ -29,8 +29,8 @@ class MotionDetector:
             detectShadows=detect_shadows,
         )
 
-        # Pre-buffer: stores recent frames so recordings can include
-        # footage from before the motion trigger.
+        # Store roughly the requested number of seconds at the camera's frame
+        # rate; deque eviction automatically keeps only the newest frames.
         buffer_size = max(1, fps * pre_buffer_seconds)
         self._pre_buffer: collections.deque[np.ndarray] = collections.deque(
             maxlen=buffer_size,
@@ -43,6 +43,8 @@ class MotionDetector:
         """
         self._pre_buffer.append(frame)
 
+        # MOG2 produces a foreground mask; its learning rate controls how
+        # quickly the background model adapts to scene changes.
         fg_mask = self._subtractor.apply(frame, learningRate=self.learning_rate)
 
         # Threshold to remove shadows (shadows are marked as 127 by MOG2)

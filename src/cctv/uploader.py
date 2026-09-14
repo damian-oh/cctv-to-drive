@@ -38,6 +38,8 @@ class Uploader:
 
     def _authenticate(self) -> None:
         """Authenticate with Google Drive using service account credentials."""
+        # The drive.file scope limits this service account to files created by
+        # this application rather than granting unrestricted Drive access.
         scopes = ["https://www.googleapis.com/auth/drive.file"]
         creds = service_account.Credentials.from_service_account_file(
             self.credentials_file, scopes=scopes,
@@ -48,6 +50,8 @@ class Uploader:
     def _upload_file(self, filepath: Path) -> bool:
         """Upload a single file to Google Drive with retry."""
         if self._service is None:
+            # Authentication is lazy so a transient startup failure does not
+            # prevent the worker from retrying when the first clip arrives.
             self._authenticate()
 
         file_metadata = {
@@ -69,6 +73,8 @@ class Uploader:
 
             except HttpError as e:
                 if 400 <= e.resp.status < 500:
+                    # Client errors generally will not succeed on retry (for
+                    # example, invalid credentials or an inaccessible folder).
                     logger.error(
                         "Upload failed (HTTP %d) for %s: %s - skipping",
                         e.resp.status, filepath.name, e,
@@ -87,6 +93,8 @@ class Uploader:
                 )
 
             if attempt < self.retry_attempts:
+                # Exponential backoff reduces pressure on Drive during a
+                # temporary outage while preserving a bounded attempt count.
                 time.sleep(delay)
                 delay *= 2
 
@@ -111,6 +119,8 @@ class Uploader:
 
             try:
                 if filepath is None:
+                    # The sentinel is inserted only after camera threads have
+                    # finished, so all earlier queue items are processed first.
                     break
 
                 if not filepath.exists():
@@ -127,6 +137,8 @@ class Uploader:
                         logger.warning("Failed to delete %s: %s", filepath.name, e)
             finally:
                 if filepath is not None:
+                    # Cleanup may delete this file only after upload processing
+                    # (successful or failed) has fully finished.
                     self.storage_manager.mark_complete(filepath)
                 self.upload_queue.task_done()
 

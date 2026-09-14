@@ -17,6 +17,8 @@ class StorageManager:
 
     def mark_pending(self, filepath: Path) -> None:
         """Protect a file from cleanup while active, queued, or uploading."""
+        # Resolve relative and absolute spellings to the same key for callers
+        # operating from different working directories.
         normalized = filepath.resolve(strict=False)
         with self._lock:
             self._protected_files.add(normalized)
@@ -30,6 +32,8 @@ class StorageManager:
     def check_and_cleanup(self) -> None:
         """Delete oldest files until total size is under the limit."""
         with self._lock:
+            # Serialize size calculation, protection checks, and deletion so
+            # an upload thread cannot unprotect a file mid-cleanup.
             files = sorted(
                 self.recordings_dir.iterdir(),
                 key=lambda f: f.stat().st_mtime,
@@ -39,6 +43,8 @@ class StorageManager:
             total = sum(f.stat().st_size for f in files)
             protected_only = True
 
+            # Oldest files are evicted first, while protected files remain
+            # available to active recordings or pending uploads.
             for oldest in files:
                 if total <= self.max_storage_bytes:
                     break

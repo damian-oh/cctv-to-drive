@@ -65,11 +65,15 @@ class Config:
 
 
 def _parse_bool(value: str) -> bool:
+    # Treat only the documented truthy spellings as true; all other values
+    # intentionally fall back to false.
     return value.strip().lower() in ("true", "1", "yes")
 
 
 def _parse_cameras(raw: str) -> list[CameraConfig]:
     cameras = []
+    # Cameras are separated by semicolons, while each camera's four fields
+    # are separated by commas: name, IP, username, password.
     for entry in raw.split(";"):
         entry = entry.strip()
         if not entry:
@@ -95,7 +99,8 @@ def load_config(env_path: str | None = None) -> Config:
     """Load configuration from .env file and return a Config instance."""
     load_dotenv(env_path or ".env")
 
-    # Validate required fields
+    # Validate required fields before converting optional values, so startup
+    # fails with a useful configuration message rather than a later error.
     drive_folder_id = os.getenv("GOOGLE_DRIVE_FOLDER_ID", "")
     if not drive_folder_id or drive_folder_id == "your_folder_id_here":
         print("Error: GOOGLE_DRIVE_FOLDER_ID is not set in .env", file=sys.stderr)

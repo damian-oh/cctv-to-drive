@@ -27,6 +27,8 @@ class Recorder:
 
     def start(self, filename: str, width: int, height: int, fps: int) -> Path:
         """Start a new recording. Returns the full file path."""
+        # Starting a clip is also the boundary between segments, so close any
+        # previous writer before replacing its path and frame counter.
         self.stop()  # close any existing recording
 
         self._filepath = self.recordings_dir / filename
@@ -35,6 +37,8 @@ class Recorder:
             str(self._filepath), fourcc, fps, (width, height),
         )
         if not self._writer.isOpened():
+            # OpenCV may return a writer object that failed to initialize;
+            # release it and clear state before reporting the failure.
             self._writer.release()
             self._writer = None
             self._filepath = None
@@ -48,6 +52,8 @@ class Recorder:
     def write_frame(self, frame: np.ndarray) -> None:
         """Write a single frame to the current recording."""
         if self._writer is not None:
+            # Ignore writes outside an active clip so callers can share the
+            # same frame loop with recorder lifecycle transitions.
             self._writer.write(frame)
             self._frame_count += 1
 
@@ -59,6 +65,8 @@ class Recorder:
         self._writer.release()
         self._writer = None
 
+        # Save the completed path before clearing it so the caller can enqueue
+        # the finished file for storage management and upload.
         filepath = self._filepath
         self._filepath = None
         logger.info(

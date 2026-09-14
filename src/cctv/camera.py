@@ -49,6 +49,8 @@ class CameraStream:
 
     def connect(self) -> bool:
         """Open the RTSP stream. Returns True on success."""
+        # Always tear down the previous capture first so reconnects do not
+        # leave an OpenCV handle or stale stream metadata behind.
         self.release()
         logger.info("[%s] Connecting to %s", self.name, self._safe_url())
         self._cap = cv2.VideoCapture(self.rtsp_url)
@@ -61,6 +63,8 @@ class CameraStream:
         self._height = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         self._fps = int(self._cap.get(cv2.CAP_PROP_FPS))
         if self._fps == 0:
+            # Some RTSP sources do not report an FPS value even though frames
+            # can be read, so use the configured value for the writer.
             self._fps = self.fps_fallback
 
         self._consecutive_failures = 0
@@ -79,6 +83,8 @@ class CameraStream:
             logger.warning(
                 "[%s] Retrying in %.1fs...", self.name, delay,
             )
+            # Waiting on the event makes shutdown interruptible instead of
+            # forcing the thread to sleep through the entire retry delay.
             shutdown_event.wait(delay)
             delay = min(delay * 2, self.reconnect_max_delay)
         return False
@@ -93,6 +99,8 @@ class CameraStream:
             self._consecutive_failures = 0
             return frame
 
+        # A single dropped frame is tolerated; sustained failures indicate
+        # that the capture should be rebuilt by the caller.
         self._consecutive_failures += 1
         if self._consecutive_failures >= self._max_failures:
             logger.warning(
@@ -113,7 +121,8 @@ class CameraStream:
 
     def _safe_url(self) -> str:
         """Return RTSP URL with password masked for logging."""
-        # mask password between : and @ in rtsp://user:pass@host
+        # Mask the password between ':' and '@' in rtsp://user:pass@host
+        # without changing the URL used to open the actual stream.
         url = self.rtsp_url
         try:
             at_idx = url.index("@")
