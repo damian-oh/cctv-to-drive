@@ -1,9 +1,32 @@
+# Environment files
 .env
+.env.*
+!.env.example
+
+# Google Cloud / OAuth / key files
 credentials.json
+*credentials*.json
+*service-account*.json
+*service_account*.json
+client_secret*.json
+token.json
+*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].json
+*.pem
+*.key
+
+# Recordings and logs
 recordings/
 logs/
-__pycache__/
-*.pyc
 *.mp4
+*.log
+
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Test artifacts
 .tmp-tests/
 test_runtime/
